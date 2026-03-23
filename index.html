@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GHOST OS | PROTOCOL v1.0</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@3.11.0/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/blazeface@0.0.7/dist/blazeface.min.js"></script>
+    
+    <style>
+        :root {
+            --bg: #000000;
+            --txt: #ffffff;
+            --accent: #007aff; /* Apple Blue */
+            --danger: #ff3b30; /* Apple Red */
+            --glass: rgba(255, 255, 255, 0.03);
+            --border: rgba(255, 255, 255, 0.08);
+            --spring: cubic-bezier(0.15, 1, 0.3, 1);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; -webkit-font-smoothing: antialiased; }
+        body { 
+            background: var(--bg); 
+            color: var(--txt); 
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            height: 100vh; 
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: background 1s var(--spring);
+        }
+
+        /* --- ГЛАВНЫЙ КОНТЕЙНЕР (ИНТЕРФЕЙС) --- */
+        #os-container {
+            width: 90%;
+            max-width: 1200px;
+            height: 85vh;
+            background: var(--glass);
+            backdrop-filter: blur(50px) saturate(180%);
+            border-radius: 40px;
+            border: 1px solid var(--border);
+            box-shadow: 0 50px 100px rgba(0,0,0,0.5);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            position: relative;
+            z-index: 10;
+        }
+
+        /* --- ХЕДЕР (СТАТУС-БАР) --- */
+        header {
+            padding: 20px 40px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        #os-title { font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: 2px; opacity: 0.5; }
+        #ai-status { 
+            font-size: 12px; font-weight: 700; padding: 6px 15px; border-radius: 20px; 
+            background: rgba(255,255,255,0.05); color: #8e8e93; transition: 0.3s;
+        }
+        #ai-status.active { background: rgba(52, 199, 89, 0.15); color: #34c759; } /* Green */
+        #ai-status.danger { background: rgba(255, 59, 48, 0.15); color: var(--danger); } /* Red */
+
+        /* --- ОСНОВНАЯ ЗОНА --- */
+        main {
+            flex: 1;
+            padding: 60px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+        }
+
+        /* --- ПОТОК (FLOW AREA) --- */
+        #flow-wrapper {
+            width: 100%;
+            height: 100%;
+            position: relative;
+            border-radius: 30px;
+            transition: 0.5s var(--spring);
+        }
+
+        /* Анимация опасности (неоновая рамка) */
+        @keyframes danger-glow {
+            0% { box-shadow: 0 0 10px rgba(255,59,48, 0); border-color: var(--border); }
+            50% { box-shadow: 0 0 30px rgba(255,59,48, 0.3); border-color: rgba(255,59,48, 0.5); }
+            100% { box-shadow: 0 0 10px rgba(255,59,48, 0); border-color: var(--border); }
+        }
+        #flow-wrapper.danger-glow {
+            animation: danger-glow 1.5s infinite;
+            border: 1px solid transparent;
+        }
+
+        /* Текстовое поле */
+        #flow-area { 
+            background: transparent; border: none; outline: none; resize: none; 
+            width: 100%; height: 100%;
+            font-size: 3.5rem; font-weight: 800; line-height: 1.1; letter-spacing: -3px;
+            color: var(--txt); text-align: center;
+            cursor: text;
+            transition: filter 1s var(--spring), opacity 1s var(--spring), transform 1s var(--spring);
+            /* Начальное состояние: скрыто */
+            filter: blur(50px) grayscale(100%);
+            opacity: 0;
+            transform: scale(0.9);
+        }
+
+        /* --- СОСТОЯНИЯ ПРИЗРАКА (GHOST STATES) --- */
+        
+        /* 1. ИИ видит лицо -> Текст живой */
+        #flow-area.ghost-alive {
+            filter: blur(0px) grayscale(0%);
+            opacity: 1;
+            transform: scale(1);
+        }
+
+        /* 2. ИИ потерял лицо -> Текст начинает засыхать */
+        #flow-area.ghost-fading {
+            filter: blur(10px) grayscale(80%);
+            opacity: 0.3;
+            transform: scale(0.98);
+        }
+
+        /* 3. Полное забвение -> Текст мертв */
+        #flow-area.ghost-dead {
+            filter: blur(60px) grayscale(100%);
+            opacity: 0;
+            transform: scale(0.9);
+            pointer-events: none; /* Нельзя кликнуть */
+        }
+
+        /* --- КНОПКА АКТИВАЦИИ (В НАЧАЛЕ) --- */
+        #init-overlay {
+            position: absolute; inset: 0;
+            background: var(--bg);
+            z-index: 100;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            border-radius: 40px; transition: 1s var(--spring);
+        }
+        #init-overlay.hidden { opacity: 0; pointer-events: none; transform: scale(1.1); }
+        
+        #boot-btn {
+            background: transparent; color: var(--txt);
+            border: 2px solid var(--border);
+            padding: 20px 60px; border-radius: 40px;
+            font-size: 16px; font-weight: 700; text-transform: uppercase; letter-spacing: 2px;
+            cursor: pointer; transition: 0.4s var(--spring);
+        }
+        #boot-btn:hover { background: var(--txt); color: var(--bg); border-color: var(--txt); transform: scale(1.05); }
+
+        /* --- ВЕБ-КАМЕРА (КРУГЛОЕ ОКНО) --- */
+        #webcam-view {
+            position: fixed; top: 40px; right: 40px;
+            width: 150px; height: 150px;
+            border-radius: 50%;
+            object-fit: cover;
+            transform: scaleX(-1);
+            border: 6px solid #fff;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.3);
+            z-index: 1000;
+            display: none; /* Изначально скрыта */
+        }
+    </style>
+</head>
+<body>
+
+    <video id="webcam-view" autoplay muted playsinline></video>
+
+    <div id="os-container">
+        
+        <div id="init-overlay">
+            <h1 style="font-size: 5rem; letter-spacing: -4px; margin-bottom: 30px;">GHOST OS</h1>
+            <p style="opacity: 0.4; margin-bottom: 50px; max-width: 400px; text-align: center;">Для запуска протокола биометрического присутствия требуется доступ к камере.</p>
+            <button id="boot-btn" onclick="bootProtocol()">Запустить протокол</button>
+        </div>
+
+        <header>
+            <div id="os-title">Core :: Ghost_OS // v1.0</div>
+            <div id="ai-status">Ожидание...</div>
+        </header>
+
+        <main>
+            <div id="flow-wrapper">
+                <textarea id="flow-area" placeholder="Начни печатать..."></textarea>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        // --- ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ОС ---
+        const flow = document.getElementById('flow-area');
+        const wrapper = document.getElementById('flow-wrapper');
+        const status = document.getElementById('ai-status');
+        const video = document.getElementById('webcam-view');
+        
+        let model = null;
+        let vStream = null;
+        let isOSActive = false;
+
+        // Таймеры бездействия (Ghost & Danger)
+        let ghostDeadTimer = null; // Полное исчезновение текста
+        let dangerTimer = null;     // Пульсация рамки
+
+        // --- 1. ЗАПУСК ПРОТОКОЛА (BOOT) ---
+        async function bootProtocol() {
+            const overlay = document.getElementById('init-overlay');
+            const btn = document.getElementById('boot-btn');
+            
+            btn.innerText = "Загрузка ИИ...";
+            btn.style.opacity = "0.5";
+
+            try {
+                // Загружаем TensorFlow BlazeFace (около 3Мб)
+                if (!model) model = await blazeface.load();
+                
+                // Запрашиваем камеру
+                vStream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { facingMode: "user", width: 640, height: 480 } 
+                });
+                
+                video.srcObject = vStream;
+                video.onloadedmetadata = () => {
+                    video.play();
+                    video.style.display = 'block'; // Показываем круглое окно
+                    
+                    // Скрываем оверлей загрузки
+                    overlay.classList.add('hidden');
+                    
+                    // Активируем ОС
+                    isOSActive = true;
+                    status.innerText = "ИИ Активен";
+                    status.classList.add('active');
+                    flow.focus();
+                    
+                    // Запускаем бесконечный цикл детекции
+                    detectionLoop();
+                    
+                    // Запускаем таймер опасности (так как текст пустой)
+                    resetDangerTimer();
+                };
+            } catch (err) {
+                btn.innerText = "Ошибка доступа";
+                btn.style.background = "var(--danger)";
+                btn.style.opacity = "1";
+                console.error("OS Boot Error:", err);
+            }
+        }
+
+        // --- 2. БЕСКОНЕЧНЫЙ ЦИКЛ ДЕТЕКЦИИ ЛИЦА (AI LOOP) ---
+        async function detectionLoop() {
+            if (!isOSActive) return;
+
+            // Получаем предсказания BlazeFace
+            const predictions = await model.estimateFaces(video, false);
+
+            if (predictions.length > 0) {
+                // --- ЛИЦО ОБНАРУЖЕНО ---
+                handleFaceFound();
+            } else {
+                // --- ЛИЦО ПОТЕРЯНО ---
+                handleFaceLost();
+            }
+
+            // Рекурсивный вызов на следующем кадре анимации
+            requestAnimationFrame(detectionLoop);
+        }
+
+        // --- 3. ЛОГИКА: ЛИЦО НАЙДЕНО ---
+        function handleFaceFound() {
+            // Убираем все стили призрака
+            flow.classList.remove('ghost-fading', 'ghost-dead');
+            flow.classList.add('ghost-alive');
+            
+            status.innerText = "Контакт установлен";
+            status.classList.remove('danger');
+            status.classList.add('active');
+
+            // Сбрасываем таймер полного исчезновения
+            clearTimeout(ghostDeadTimer);
+        }
+
+        // --- 4. ЛОГИКА: ЛИЦО ПОТЕРЯНО ---
+        function handleFaceLost() {
+            // Включаем промежуточный стиль (засыхание)
+            flow.classList.remove('ghost-alive');
+            flow.classList.add('ghost-fading');
+            
+            status.innerText = "Контакт потерян...";
+            status.classList.remove('active');
+            status.classList.add('danger');
+            
+            // Гасим режим опасности (если он был), потому что ИИ не видит
+            stopDangerGlow();
+
+            // Запускаем таймер на 10 секунд до полного исчезновения (ghost-dead)
+            clearTimeout(ghostDeadTimer);
+            ghostDeadTimer = setTimeout(() => {
+                if (!flow.classList.contains('ghost-alive')) {
+                    flow.classList.add('ghost-dead');
+                    status.innerText = "Объект исчез";
+                }
+            }, 10000); // 10 секунд без глаз
+        }
+
+        // --- 5. ЛОГИКА «ОПАСНОГО ПОТОКА» (DANGER FLOW) ---
+        
+        function resetDangerTimer() {
+            stopDangerGlow();
+            clearTimeout(dangerTimer);
+            
+            // Если ИИ видит лицо, запускаем таймер бездействия на 5 сек
+            if (isOSActive && flow.classList.contains('ghost-alive')) {
+                dangerTimer = setTimeout(startDangerGlow, 5000);
+            }
+        }
+
+        function startDangerGlow() {
+            // Пульсация рамки срабатывает, только если лицо в кадре
+            if (flow.classList.contains('ghost-alive')) {
+                wrapper.classList.add('danger-glow');
+                status.innerText = "Поток прерван!";
+                status.classList.add('danger');
+            }
+        }
+
+        function stopDangerGlow() {
+            wrapper.classList.remove('danger-glow');
+            if (flow.classList.contains('ghost-alive')) {
+                status.innerText = "Контакт установлен";
+                status.classList.remove('danger');
+            }
+        }
+
+        // --- 6. ОБРАБОТЧИКИ ВВОДА (INPUT) ---
+        flow.oninput = () => {
+            resetDangerTimer(); // Сбрасываем таймер при каждом вводе
+        };
+
+        // Локальное сохранение текста (опционально)
+        flow.value = localStorage.getItem('ghost-flow') || "";
+        flow.addEventListener('input', () => localStorage.setItem('ghost-flow', flow.value));
+
+    </script>
+</body>
+</html>
